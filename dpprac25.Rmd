@@ -1,0 +1,475 @@
+---
+title: "dp25prac"
+author: "DP"
+date: "2026-12-04"
+output:
+  pdf_document: default
+  html_document: default
+---
+
+---
+title: "Reporte Ejecutivo Financiero 2025 — Casa Cometa"
+subtitle: "Análisis de Ventas, Costos, Gastos, Utilidad y Rentabilidad en Hidalgo"
+author: "Ingeniería Financiera"
+date: "`r Sys.Date()`"
+output:
+  html_document:
+    theme: flatly
+    toc: true
+    toc_float:
+      collapsed: false
+    code_folding: hide
+    df_print: paged
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  echo = FALSE,
+  warning = FALSE,
+  message = FALSE,
+  fig.width = 9,
+  fig.height = 4.8
+)
+library(readxl)
+library(dplyr)
+library(tidyr)
+library(lubridate)
+library(ggplot2)
+library(scales)
+library(knitr)
+
+# Carga de datos desde el archivo del proyecto en Posit Cloud
+archivo_datos <- "Casa_Cometa_Ventas_Hidalgo (1).xlsm"
+df <- read_excel(archivo_datos, sheet = 1)
+
+# Normalización de nombres de columnas
+names(df) <- tolower(trimws(names(df)))
+
+# Preparación de variables financieras y temporales
+df <- df %>%
+  mutate(
+    fecha = as.Date(fecha),
+    unidades = as.numeric(unidades),
+    ventas = as.numeric(ventas),
+    costos = as.numeric(costos),
+    gastos = as.numeric(gastos),
+    utilidad = if ("utilidad" %in% names(.)) as.numeric(utilidad) else (ventas - costos - gastos),
+    margen = ifelse(ventas > 0, utilidad / ventas, 0),
+    mes_num = month(fecha),
+    mes = factor(
+      mes_num,
+      levels = 1:12,
+      labels = c("Ene", "Feb", "Mar", "Abr", "May", "Jun", "Jul", "Ago", "Sep", "Oct", "Nov", "Dic")
+    ),
+    trimestre = paste0("T", quarter(fecha))
+  )
+
+# Paleta de colores del informe
+col_azul     <- "#1B365D"
+col_verde    <- "#1B9E77"
+col_naranja  <- "#E6550D"
+col_amarillo <- "#E6AB02"
+col_morado   <- "#6A51A3"
+```
+
+## Introducción y Datos Generales
+
+Casa Cometa comercializa juguetes a través de diferentes sucursales y canales de venta en Hidalgo. Este reporte analiza su desempeño financiero durante **2025**, considerando ventas, costos, gastos, utilidad y rentabilidad.
+
+```{r datos-generales}
+n_registros  <- nrow(df)
+n_sucursales <- if ("sucursal" %in% names(df)) n_distinct(df$sucursal) else NA
+n_productos  <- if ("producto" %in% names(df)) n_distinct(df$producto) else NA
+```
+
+* **Registros analizados:** `r format(n_registros, big.mark = ",")`
+* **Sucursales:** `r n_sucursales`
+* **Productos:** `r n_productos`
+
+### Primeros registros de la base
+
+```{r tabla-muestra}
+cols_base <- intersect(
+  c("fecha", "sucursal", "producto", "unidades", "ventas", "costos", "gastos", "utilidad"),
+  names(df)
+)
+
+df %>%
+  select(all_of(cols_base)) %>%
+  head(8) %>%
+  mutate(across(where(is.numeric) & !matches("unidades"), ~ dollar(.x, accuracy = 0.01))) %>%
+  kable(caption = "Primeros registros de la base", align = c("l", "l", "l", "r", "r", "r", "r", "r"))
+```
+
+---
+
+## 1. Indicadores Financieros
+
+```{r kpis}
+ventas_tot   <- sum(df$ventas, na.rm = TRUE)
+costos_tot   <- sum(df$costos, na.rm = TRUE)
+gastos_tot   <- sum(df$gastos, na.rm = TRUE)
+utilidad_tot <- sum(df$utilidad, na.rm = TRUE)
+margen_glob  <- ifelse(ventas_tot > 0, utilidad_tot / ventas_tot, 0)
+unidades_tot <- sum(df$unidades, na.rm = TRUE)
+venta_prom   <- mean(df$ventas, na.rm = TRUE)
+desc_tot     <- if ("descuento" %in% names(df)) sum(as.numeric(df$descuento), na.rm = TRUE) else NA
+
+resumen_fin <- tibble(
+  Indicador = c(
+    "Ventas totales",
+    "Costos totales",
+    "Gastos totales",
+    "Utilidad total",
+    "Margen de utilidad",
+    "Unidades vendidas",
+    "Venta promedio por registro",
+    "Descuentos otorgados"
+  ),
+  Valor = c(
+    dollar(ventas_tot, accuracy = 0.01),
+    dollar(costos_tot, accuracy = 0.01),
+    dollar(gastos_tot, accuracy = 0.01),
+    dollar(utilidad_tot, accuracy = 0.01),
+    percent(margen_glob, accuracy = 0.01),
+    format(round(unidades_tot), big.mark = ","),
+    dollar(venta_prom, accuracy = 0.01),
+    ifelse(is.na(desc_tot), "N/D en base", dollar(desc_tot, accuracy = 0.01))
+  )
+)
+
+kable(resumen_fin, caption = "Resumen financiero 2025", col.names = c("Indicador", "Valor"), align = c("l", "r"))
+```
+
+### Distribución financiera del negocio
+
+```{r graf-distribucion}
+dist_df <- tibble(
+  Concepto = factor(c("Costos", "Gastos", "Utilidad"), levels = c("Costos", "Gastos", "Utilidad")),
+  Importe  = c(costos_tot, gastos_tot, utilidad_tot)
+)
+
+ggplot(dist_df, aes(x = Concepto, y = Importe, fill = Concepto)) +
+  geom_col(width = 0.55, show.legend = FALSE) +
+  geom_text(aes(label = dollar(Importe, accuracy = 1)), vjust = -0.5, size = 3.8, fontface = "bold") +
+  scale_fill_manual(values = c(col_naranja, col_amarillo, col_verde)) +
+  scale_y_continuous(labels = dollar_format(accuracy = 1), expand = expansion(mult = c(0, 0.14))) +
+  labs(title = "Distribución financiera del negocio", x = "Concepto", y = "Importe") +
+  theme_minimal(base_size = 12)
+```
+
+---
+
+## 2. Análisis por Sucursal
+
+```{r analisis-sucursal}
+if ("sucursal" %in% names(df)) {
+  por_suc <- df %>%
+    group_by(sucursal) %>%
+    summarise(
+      ventas = sum(ventas, na.rm = TRUE),
+      costos = sum(costos, na.rm = TRUE),
+      gastos = sum(gastos, na.rm = TRUE),
+      utilidad = sum(utilidad, na.rm = TRUE),
+      registros = n(),
+      margen = ifelse(ventas > 0, utilidad / ventas, 0),
+      participacion = ifelse(ventas_tot > 0, ventas / ventas_tot, 0),
+      .groups = "drop"
+    ) %>%
+    arrange(desc(utilidad))
+
+  por_suc %>%
+    mutate(
+      ventas = dollar(ventas, accuracy = 1),
+      costos = dollar(costos, accuracy = 1),
+      gastos = dollar(gastos, accuracy = 1),
+      utilidad = dollar(utilidad, accuracy = 1),
+      registros = format(registros, big.mark = ","),
+      margen = percent(margen, accuracy = 0.1),
+      participacion = percent(participacion, accuracy = 0.1)
+    ) %>%
+    kable(
+      caption = "Resultados por sucursal",
+      col.names = c("Sucursal", "Ventas", "Costos", "Gastos", "Utilidad", "Registros", "Margen", "Participación"),
+      align = c("l", "r", "r", "r", "r", "r", "r", "r")
+    )
+}
+```
+
+```{r graf-sucursal}
+if ("sucursal" %in% names(df)) {
+  suc_long <- por_suc %>%
+    select(sucursal, Ventas = ventas, Utilidad = utilidad) %>%
+    pivot_longer(cols = c(Ventas, Utilidad), names_to = "Metrica", values_to = "Importe")
+
+  p1 <- ggplot(suc_long, aes(x = reorder(sucursal, Importe), y = Importe, fill = Metrica)) +
+    geom_col(position = "dodge", width = 0.65) +
+    coord_flip() +
+    scale_fill_manual(values = c("Utilidad" = col_verde, "Ventas" = col_azul)) +
+    scale_y_continuous(labels = dollar_format(accuracy = 1)) +
+    labs(title = "Ventas y utilidad por sucursal", x = "Sucursal", y = "Importe", fill = "") +
+    theme_minimal(base_size = 11)
+
+  p2 <- ggplot(por_suc, aes(x = reorder(sucursal, margen), y = margen)) +
+    geom_col(fill = col_morado, width = 0.6) +
+    coord_flip() +
+    scale_y_continuous(labels = percent_format(accuracy = 1)) +
+    labs(title = "Margen de utilidad por sucursal", x = "Sucursal", y = "Margen") +
+    theme_minimal(base_size = 11)
+
+  print(p1)
+  print(p2)
+}
+```
+
+---
+
+## 3. Análisis Temporal
+
+```{r analisis-mensual}
+por_mes <- df %>%
+  group_by(mes) %>%
+  summarise(
+    ventas = sum(ventas, na.rm = TRUE),
+    costos = sum(costos, na.rm = TRUE),
+    gastos = sum(gastos, na.rm = TRUE),
+    utilidad = sum(utilidad, na.rm = TRUE),
+    margen = ifelse(ventas > 0, utilidad / ventas, 0),
+    .groups = "drop"
+  )
+
+por_mes %>%
+  mutate(
+    ventas = dollar(ventas, accuracy = 1),
+    costos = dollar(costos, accuracy = 1),
+    gastos = dollar(gastos, accuracy = 1),
+    utilidad = dollar(utilidad, accuracy = 1),
+    margen = percent(margen, accuracy = 0.1)
+  ) %>%
+  kable(
+    caption = "Resultados mensuales",
+    col.names = c("Mes", "Ventas", "Costos", "Gastos", "Utilidad", "Margen"),
+    align = c("l", "r", "r", "r", "r", "r")
+  )
+```
+
+```{r graf-mensual}
+mes_long <- por_mes %>%
+  select(mes, Ventas = ventas, Utilidad = utilidad) %>%
+  pivot_longer(cols = c(Ventas, Utilidad), names_to = "Serie", values_to = "Importe")
+
+ggplot(mes_long, aes(x = mes, y = Importe, color = Serie, group = Serie)) +
+  geom_line(linewidth = 1.1) +
+  geom_point(size = 2.5) +
+  scale_color_manual(values = c("Ventas" = col_azul, "Utilidad" = col_verde)) +
+  scale_y_continuous(labels = dollar_format(accuracy = 1)) +
+  labs(title = "Evolución mensual de ventas y utilidad", x = "Mes", y = "Importe", color = "") +
+  theme_minimal(base_size = 12)
+```
+
+### Resultados trimestrales
+
+```{r analisis-trimestral}
+por_trim <- df %>%
+  group_by(trimestre) %>%
+  summarise(
+    ventas = sum(ventas, na.rm = TRUE),
+    costos = sum(costos, na.rm = TRUE),
+    gastos = sum(gastos, na.rm = TRUE),
+    utilidad = sum(utilidad, na.rm = TRUE),
+    margen = ifelse(ventas > 0, utilidad / ventas, 0),
+    .groups = "drop"
+  )
+
+por_trim %>%
+  mutate(
+    ventas = dollar(ventas, accuracy = 1),
+    costos = dollar(costos, accuracy = 1),
+    gastos = dollar(gastos, accuracy = 1),
+    utilidad = dollar(utilidad, accuracy = 1),
+    margen = percent(margen, accuracy = 0.1)
+  ) %>%
+  kable(
+    caption = "Resultados por trimestre",
+    col.names = c("Trimestre", "Ventas", "Costos", "Gastos", "Utilidad", "Margen"),
+    align = c("l", "r", "r", "r", "r", "r")
+  )
+
+ggplot(por_trim, aes(x = trimestre, y = ventas)) +
+  geom_col(fill = col_azul, width = 0.55) +
+  scale_y_continuous(labels = dollar_format(accuracy = 1)) +
+  labs(title = "Comparativo de ventas trimestrales", x = "Trimestre", y = "Ventas") +
+  theme_minimal(base_size = 12)
+```
+
+---
+
+## 4. Análisis por Categorías y Productos
+
+```{r categorias-productos}
+if ("categoria" %in% names(df)) {
+  por_cat <- df %>%
+    group_by(categoria) %>%
+    summarise(
+      registros = n(),
+      ventas = sum(ventas, na.rm = TRUE),
+      utilidad = sum(utilidad, na.rm = TRUE),
+      margen = ifelse(ventas > 0, utilidad / ventas, 0),
+      .groups = "drop"
+    ) %>%
+    arrange(desc(utilidad))
+
+  por_cat %>%
+    mutate(
+      registros = format(registros, big.mark = ","),
+      ventas = dollar(ventas, accuracy = 1),
+      utilidad = dollar(utilidad, accuracy = 1),
+      margen = percent(margen, accuracy = 0.1)
+    ) %>%
+    kable(
+      caption = "Rentabilidad por categoría",
+      col.names = c("Categoría", "Registros", "Ventas", "Utilidad", "Margen"),
+      align = c("l", "r", "r", "r", "r")
+    )
+
+  print(
+    ggplot(por_cat, aes(x = reorder(categoria, utilidad), y = utilidad)) +
+      geom_col(fill = col_amarillo, width = 0.65) +
+      coord_flip() +
+      scale_y_continuous(labels = dollar_format(accuracy = 1)) +
+      labs(title = "Utilidad por categoría", x = "Categoría", y = "Utilidad") +
+      theme_minimal(base_size = 12)
+  )
+}
+
+if ("producto" %in% names(df)) {
+  top_prod <- df %>%
+    group_by(producto) %>%
+    summarise(
+      unidades = sum(unidades, na.rm = TRUE),
+      ventas = sum(ventas, na.rm = TRUE),
+      utilidad = sum(utilidad, na.rm = TRUE),
+      margen = ifelse(ventas > 0, utilidad / ventas, 0),
+      .groups = "drop"
+    ) %>%
+    arrange(desc(utilidad)) %>%
+    head(10)
+
+  top_prod %>%
+    mutate(
+      unidades = format(round(unidades), big.mark = ","),
+      ventas = dollar(ventas, accuracy = 1),
+      utilidad = dollar(utilidad, accuracy = 1),
+      margen = percent(margen, accuracy = 0.1)
+    ) %>%
+    kable(
+      caption = "Los 10 productos más rentables",
+      col.names = c("Producto", "Unidades", "Ventas", "Utilidad", "Margen"),
+      align = c("l", "r", "r", "r", "r")
+    )
+
+  print(
+    ggplot(top_prod, aes(x = reorder(producto, utilidad), y = utilidad)) +
+      geom_col(fill = col_verde, width = 0.65) +
+      coord_flip() +
+      scale_y_continuous(labels = dollar_format(accuracy = 1)) +
+      labs(title = "Top 10 productos por utilidad", x = "Producto", y = "Utilidad") +
+      theme_minimal(base_size = 12)
+  )
+}
+```
+
+---
+
+## 5. Canales, Clientes, Pagos y Operaciones con Pérdida
+
+```{r segmentos-perdidas}
+if ("canal" %in% names(df)) {
+  por_canal <- df %>%
+    group_by(canal) %>%
+    summarise(
+      registros = n(),
+      ventas = sum(ventas, na.rm = TRUE),
+      utilidad = sum(utilidad, na.rm = TRUE),
+      margen = ifelse(ventas > 0, utilidad / ventas, 0),
+      .groups = "drop"
+    ) %>%
+    arrange(desc(ventas))
+
+  por_canal %>%
+    mutate(
+      registros = format(registros, big.mark = ","),
+      ventas = dollar(ventas, accuracy = 1),
+      utilidad = dollar(utilidad, accuracy = 1),
+      margen = percent(margen, accuracy = 0.1)
+    ) %>%
+    kable(
+      caption = "Resultados por canal",
+      col.names = c("Canal", "Registros", "Ventas", "Utilidad", "Margen"),
+      align = c("l", "r", "r", "r", "r")
+    )
+
+  print(
+    ggplot(por_canal, aes(x = reorder(canal, ventas), y = ventas)) +
+      geom_col(fill = col_azul, width = 0.55) +
+      coord_flip() +
+      scale_y_continuous(labels = dollar_format(accuracy = 1)) +
+      labs(title = "Ventas por canal comercial", x = "Canal", y = "Ventas") +
+      theme_minimal(base_size = 12)
+  )
+}
+
+if ("tipo_cliente" %in% names(df)) {
+  df %>%
+    group_by(tipo_cliente) %>%
+    summarise(
+      registros = n(),
+      ventas = sum(ventas, na.rm = TRUE),
+      utilidad = sum(utilidad, na.rm = TRUE),
+      margen = ifelse(ventas > 0, utilidad / ventas, 0),
+      .groups = "drop"
+    ) %>%
+    arrange(desc(ventas)) %>%
+    mutate(
+      registros = format(registros, big.mark = ","),
+      ventas = dollar(ventas, accuracy = 1),
+      utilidad = dollar(utilidad, accuracy = 1),
+      margen = percent(margen, accuracy = 0.1)
+    ) %>%
+    kable(
+      caption = "Resultados por tipo de cliente",
+      col.names = c("Tipo de cliente", "Registros", "Ventas", "Utilidad", "Margen"),
+      align = c("l", "r", "r", "r", "r")
+    )
+}
+
+if ("forma_pago" %in% names(df)) {
+  df %>%
+    group_by(forma_pago) %>%
+    summarise(
+      registros = n(),
+      ventas = sum(ventas, na.rm = TRUE),
+      utilidad = sum(utilidad, na.rm = TRUE),
+      margen = ifelse(ventas > 0, utilidad / ventas, 0),
+      .groups = "drop"
+    ) %>%
+    arrange(desc(ventas)) %>%
+    mutate(
+      registros = format(registros, big.mark = ","),
+      ventas = dollar(ventas, accuracy = 1),
+      utilidad = dollar(utilidad, accuracy = 1),
+      margen = percent(margen, accuracy = 0.1)
+    ) %>%
+    kable(
+      caption = "Resultados por forma de pago",
+      col.names = c("Forma de pago", "Registros", "Ventas", "Utilidad", "Margen"),
+      align = c("l", "r", "r", "r", "r")
+    )
+}
+
+perdidas <- df %>% filter(utilidad < 0)
+```
+
+* **Operaciones con utilidad negativa:** `r format(nrow(perdidas), big.mark = ",")`
+* **Impacto acumulado:** `r dollar(sum(perdidas$utilidad, na.rm = TRUE), accuracy = 1)`
+````[cite: 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
